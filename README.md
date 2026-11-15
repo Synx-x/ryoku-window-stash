@@ -1,51 +1,57 @@
 # Window Stash
 
-A Ryoku shell plugin (`window-stash`). This scaffold is a working demo: a counter that
-ticks once a second, a mark on the bar, and a panel with a RESET button. Edit it
-into your own widget.
+A community Ryoku QS Bar plugin for stashing any number of Hyprland windows and restoring them without taking focus.
 
-## What it does
+![Window Stash grouped with the workspace controls in the Ryoku bar](assets/preview-widget.png)
 
-- **Service** (`service/Main.qml`): the logic, no UI. Holds the live state the
-  views read through `pluginApi.mainInstance`.
-- **Widget** (`content/Widget.qml`): the one view the host mounts. A left click
-  toggles the panel; it never changes state.
-- **Panel** (`content/Panel.qml`): the bar panel the host renders under the
-  glyph when this plugin is on the bar.
+## Install
 
-## What it reads and writes
+```sh
+ryoku plugin add https://github.com/Synx-x/ryoku-window-stash.git --bar --yes
+```
 
-The demo reads nothing off the machine and writes nothing. When you add real
-behaviour, keep to the rules in `AGENTS.md`: read settings through
-`pluginApi.pluginSettings` behind a default, write them only through
-`pluginApi.saveSetting(key, value)`, and write files only under
-`pluginApi.stateDir`. Every external command belongs in `bin/` or in
-`dependencies.commands`; every host you contact belongs in
-`capabilities.network`; a privileged action runs only through `pkexec` listed in
-`capabilities.privileged`.
+The adapter calls `~/user_scripts/hypr/window_stash.py`. This repository includes
+the matching engine source at `bin/window_stash.py`; keep the installed script
+in sync with that file through your central-home setup. The plugin appears in
+**QS Bar Settings > Community** after installation.
+
+## Use
+
+- Press **Super+C** to stash the focused window.
+- Click the window-to-inbox icon to search the stash. Search by title, app class,
+  or source workspace. Expand a row to restore or close that window.
+- Click the restore arrow or **Restore latest** to bring back the newest window.
+- Stashing and restoring keep focus on the main workspace. Restored windows
+  return to their source workspace without taking focus.
+
+Put Window Stash next to Workspaces and group them in QS Bar Settings to show
+both controls in one capsule.
 
 ## Settings
 
-| key       | type   | default | description         |
-| --------- | ------ | ------- | ------------------- |
-| showCount | toggle | true    | Show the tick count |
+| Setting | Default | Description |
+| --- | --- | --- |
+| `showCount` | `true` | Show the number of stashed windows on the bar. |
 
-## Preview
+## What runs and reads
 
-Capture a real screenshot of the widget and save it as
-`assets/preview-widget.png`, then list it under `files` in `manifest.json`. The
-store shows it in the catalogue.
+The plugin runs `python3` and its `bin/stash.py` adapter. The adapter calls the
+user-managed `~/user_scripts/hypr/window_stash.py` engine, which reads Hyprland
+window state, process information, and its stash state under `~/.cache/hypr/`.
+It uses `hyprctl`, `notify-send`, and `pkill` for window actions and status
+refresh. It makes no network requests and requests no elevated access.
 
-## Build, check, install
+## Validate or install from a checkout
 
-```
+```sh
 ryoku plugin validate .
 ryoku plugin add . --bar --yes
 ```
 
-It lists under **Community** in QS Bar Settings. Publish it only when you want
-to share it: `ryoku plugin share window-stash`.
+## License
+
+MIT. See [LICENSE](LICENSE).
 
 ## Author
 
-Synx-x <Synx-x@users.noreply.github.com>: this plugin is community-made (`official` is false).
+Synx-x <Synx-x@users.noreply.github.com>.

@@ -2,8 +2,8 @@
   "id": "window-stash",
   "name": "Window Stash",
   "version": "0.1.0",
-  "author": "Synx-x \u003cSynx-x@users.noreply.github.com\u003e",
-  "description": "Window Stash is a Ryoku shell plugin.",
+  "author": "Synx-x <Synx-x@users.noreply.github.com>",
+  "description": "A searchable, unlimited window stash with fast restore controls for the QS Bar.",
   "license": "MIT",
   "official": false,
   "hosts": [
@@ -17,7 +17,11 @@
   "panel": {
     "width": 320
   },
-  "files": [],
+  "files": [
+    "bin/window_stash.py",
+    "bin/stash.py",
+    "assets/preview-widget.png"
+  ],
   "capabilities": {
     "densities": [
       "glyph",
@@ -29,14 +33,19 @@
     "label": "Window Stash"
   },
   "dependencies": {
-    "commands": []
+    "commands": [
+      "python3",
+      "hyprctl",
+      "notify-send",
+      "pkill"
+    ]
   },
   "metadata": {
     "settings": [
       {
         "key": "showCount",
         "type": "toggle",
-        "label": "Show the tick count",
+        "label": "Show the number of stashed windows",
         "group": "Window Stash",
         "default": true
       }
