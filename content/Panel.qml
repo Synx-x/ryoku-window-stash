@@ -1,393 +1,360 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Effects
+import QtQuick.Shapes
 import Ryoku.PluginKit.Singletons
 
+// Window Stash carousel. A 1:1 port of the Ryoku wallpaper carousel
+// (qsbar/panels/ImageCarouselCarousel.qml): skewed slices, the selected one
+// expands in the centre, no scrim. Colours map seal -> accent, ink -> bright,
+// paper -> cardBot.
 Item {
-    id: root
+    id: panel
     property var pluginApi
-    property string density: "full"
     property real s: 1
-    property real widthBudget: 320
-    property bool active: false
+    signal closeRequested()
+
     readonly property var service: pluginApi ? pluginApi.mainInstance : null
-    readonly property var entries: service ? service.entries : []
-    readonly property int count: entries.length
-    readonly property color seal: Theme.accent
-    readonly property color ink: Theme.bright
-    readonly property color sumiHi: Theme.dim
-    readonly property color sep: Theme.frameBorder
-    readonly property color fillIdle: Qt.rgba(0, 0, 0, 0.12)
-    readonly property color fillHover: Qt.rgba(seal.r, seal.g, seal.b, 0.10)
-    readonly property color fillActive: Qt.rgba(seal.r, seal.g, seal.b, 0.18)
-    readonly property real buttonRadius: 6 * root.s
+    readonly property var imageArray: service && service.entries ? service.entries : []
+    property int selectedIndex: 0
+    property string filterText: ""
+    readonly property bool ready: true
 
-    property string query: ""
-    property string selectedAddress: ""
+    // ── Carousel geometry (same values as the wallpaper carousel) ──
+    readonly property int expandedW: 768
+    readonly property int expandedH: 432
+    readonly property int sliceW:    108
+    readonly property int sliceH:    390
+    readonly property int sliceGap:  -30
+    readonly property int skew:       28
 
-    readonly property var filteredEntries: {
-        const q = root.query.trim().toLowerCase()
-        if (!q) return root.entries
-        return root.entries.filter(entry =>
-            String(entry.title || "").toLowerCase().includes(q)
-            || String(entry.class || "").toLowerCase().includes(q)
-            || String(entry.from_workspace || "").toLowerCase().includes(q))
+    // ── colours ──
+    readonly property color selBorder:   Theme.accent
+    readonly property color unselBorder: Qt.rgba(Theme.bright.r, Theme.bright.g, Theme.bright.b, 0.22)
+    readonly property color dimColor:    Theme.cardBot
+    readonly property color footerText:  panel.readableAccent(Theme.accent)
+    readonly property color footerDim:   Qt.rgba(footerText.r, footerText.g, footerText.b, 0.68)
+
+    function luma(c) { return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b }
+    function readableAccent(c) {
+        var y = luma(c)
+        if (y < 0.30) return Qt.lighter(c, 2.05)
+        if (y < 0.42) return Qt.lighter(c, 1.55)
+        if (y > 0.82) return Qt.darker(c, 1.45)
+        return c
     }
 
-    readonly property int workspaceCount: {
-        const seen = ({})
-        for (let i = 0; i < root.entries.length; i++)
-            seen[String(root.entries[i].from_workspace || "?")] = true
-        return Object.keys(seen).length
+    // ── filtering (mirrors ImagePickerModel matchCount / filteredPos) ──
+    function haystack(e) {
+        return (String(e.title || "") + " " + String(e.class || "") + " ws "
+                + String(e.from_workspace || "")).toLowerCase()
     }
-
-    implicitWidth: root.widthBudget
-    implicitHeight: column.implicitHeight
-
-    HoverHandler {
-        onHoveredChanged: if (root.service) root.service.hoverChanged("panel", hovered)
+    function itemMatches(i) {
+        var q = panel.filterText.trim().toLowerCase()
+        if (!q) return true
+        var e = panel.imageArray[i]
+        if (!e) return false
+        var h = panel.haystack(e)
+        return q.split(/\s+/).every(function(t) { return h.indexOf(t) >= 0 })
     }
-
-    component Label: Text {
-        color: root.sumiHi
-        font.family: Theme.mono
-        font.pixelSize: 10 * root.s
-        font.letterSpacing: 1
+    function matchCount() {
+        var n = 0
+        for (var i = 0; i < panel.imageArray.length; i++) if (panel.itemMatches(i)) n++
+        return n
     }
-
-    component ActionButton: Rectangle {
-        id: action
-        property string label: ""
-        property bool primary: false
-        property bool danger: false
-        signal activated()
-        implicitWidth: actionText.implicitWidth + 18 * root.s
-        height: 27 * root.s
-        radius: root.buttonRadius
-        color: action.primary ? root.seal : actionMouse.containsMouse
-            ? (action.danger ? Qt.rgba(0.78, 0.18, 0.15, 0.22) : root.fillHover)
-            : root.fillIdle
-        border.color: action.primary ? root.seal : actionMouse.containsMouse
-            ? (action.danger ? Theme.verm : root.seal) : root.sep
-        border.width: 1
-        Behavior on color { ColorAnimation { duration: 120 } }
-        Text {
-            id: actionText
-            anchors.centerIn: parent
-            text: action.label
-            color: action.primary ? Theme.cardBot : action.danger && actionMouse.containsMouse ? Theme.verm : root.ink
-            font.family: Theme.mono
-            font.pixelSize: 10 * root.s
-        }
-        MouseArea {
-            id: actionMouse
-            anchors.fill: parent
-            hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
-            onClicked: action.activated()
+    function filteredPos(i) {
+        var p = 0
+        for (var j = 0; j < i; j++) if (panel.itemMatches(j)) p++
+        return p
+    }
+    function selectedFiltPos() { return panel.filteredPos(panel.selectedIndex) }
+    function selectAdjacent(dir) {
+        var n = panel.imageArray.length
+        if (n === 0) return
+        var i = panel.selectedIndex
+        for (var k = 0; k < n; k++) {
+            i += dir
+            if (i < 0 || i >= n) return
+            if (panel.itemMatches(i)) { panel.selectedIndex = i; return }
         }
     }
+    function snapToMatch() {
+        if (panel.itemMatches(panel.selectedIndex)) return
+        for (var i = 0; i < panel.imageArray.length; i++)
+            if (panel.itemMatches(i)) { panel.selectedIndex = i; return }
+    }
+    onFilterTextChanged: panel.snapToMatch()
+    onImageArrayChanged: {
+        if (panel.selectedIndex >= panel.imageArray.length)
+            panel.selectedIndex = Math.max(0, panel.imageArray.length - 1)
+        panel.snapToMatch()
+    }
 
-    Column {
-        id: column
-        width: parent.width
-        spacing: 8 * root.s
+    function selectedEntry() {
+        return panel.itemMatches(panel.selectedIndex) ? panel.imageArray[panel.selectedIndex] || null : null
+    }
+    function applySelected() {
+        var e = panel.selectedEntry()
+        if (!e || !panel.service) return
+        panel.service.restore(String(e.address))
+        panel.closeRequested()
+    }
+    function closeSelected() {
+        var e = panel.selectedEntry()
+        if (e && panel.service) panel.service.closeWindow(String(e.address))
+    }
+    function currentLabel() {
+        var e = panel.selectedEntry()
+        if (!e) return ""
+        return String(e.title || e.class || "Untitled window")
+    }
+    function currentMeta() {
+        var e = panel.selectedEntry()
+        if (!e) return ""
+        var mib = Number(e.rss_kib || 0) / 1024
+        var ram = mib >= 1024 ? (mib / 1024).toFixed(1) + " GiB" : Math.round(mib) + " MiB"
+        return String(e.class || "Unknown app") + "  ·  WS " + String(e.from_workspace || "?") + "  ·  " + ram
+    }
+    function previewUrl(e) {
+        var p = e ? String(e.preview || "") : ""
+        if (!p) return ""
+        return p.indexOf("/") === 0 ? "file://" + p : p
+    }
 
-        Item {
-            width: parent.width
-            height: 22 * root.s
-            Text {
-                id: panelTitle
-                anchors.left: parent.left
-                anchors.verticalCenter: parent.verticalCenter
-                text: "WINDOW STASH"
-                color: root.ink
-                font.family: Theme.mono
-                font.pixelSize: 13 * root.s
-                font.letterSpacing: 1.5
-                font.weight: Font.Medium
-            }
-            Rectangle {
-                id: countBadge
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
-                width: countText.implicitWidth + 12 * root.s
-                height: 18 * root.s
-                radius: 9 * root.s
-                color: root.count > 0 ? root.fillActive : root.fillIdle
-                border.color: root.count > 0 ? root.seal : root.sep
-                border.width: 1
-                Text {
-                    id: countText
-                    anchors.centerIn: parent
-                    text: String(root.count).padStart(2, "0")
-                    color: root.count > 0 ? root.seal : root.sumiHi
-                    font.family: Theme.mono
-                    font.pixelSize: 10 * root.s
-                }
-            }
+    function handleKey(event) {
+        if (event.key === Qt.Key_Escape) {
+            if (panel.filterText) panel.filterText = ""
+            else panel.closeRequested()
+            event.accepted = true
+        } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+            panel.applySelected(); event.accepted = true
+        } else if (event.key === Qt.Key_Delete) {
+            panel.closeSelected(); event.accepted = true
+        } else if (event.key === Qt.Key_Backspace) {
+            if (panel.filterText.length > 0) panel.filterText = panel.filterText.slice(0, -1)
+            event.accepted = true
+        } else if (event.key === Qt.Key_Left || (event.key === Qt.Key_Tab && (event.modifiers & Qt.ShiftModifier)) || event.key === Qt.Key_Backtab) {
+            panel.selectAdjacent(-1); event.accepted = true
+        } else if (event.key === Qt.Key_Right || event.key === Qt.Key_Tab) {
+            panel.selectAdjacent(1); event.accepted = true
+        } else if (event.text && event.text.length === 1 && event.text.charCodeAt(0) >= 32
+                   && event.text.charCodeAt(0) !== 127
+                   && (event.modifiers === Qt.NoModifier || event.modifiers === Qt.ShiftModifier)) {
+            if (event.text !== " " || (panel.filterText.length > 0 && !panel.filterText.endsWith(" ")))
+                panel.filterText += event.text
+            event.accepted = true
         }
+    }
 
-        Rectangle { width: parent.width; height: 1; color: root.sep }
+    focus: true
+    Keys.priority: Keys.BeforeItem
+    Keys.onPressed: function(event) { panel.handleKey(event) }
 
-        Row {
-            width: parent.width
-            height: 27 * root.s
-            Label {
-                id: summaryLabel
-                anchors.verticalCenter: parent.verticalCenter
-                width: parent.width - restoreLatestButton.width - 8 * root.s
-                text: root.count > 0
-                    ? root.count + (root.count === 1 ? " WINDOW" : " WINDOWS") + "  ·  " + root.workspaceCount + " WORKSPACES"
-                    : "NO WINDOWS STASHED"
-            }
-            ActionButton {
-                id: restoreLatestButton
-                anchors.verticalCenter: parent.verticalCenter
-                visible: root.count > 0
-                label: "Restore latest  ↶"
-                primary: true
-                onActivated: if (root.service) root.service.restoreLatest()
-            }
-        }
+    // NO scrim - the carousel floats over the live desktop.
+    MouseArea {
+        anchors.fill: parent
+        onClicked: panel.closeRequested()
+        onWheel: function(wheel) { panel.selectAdjacent(wheel.angleDelta.y < 0 ? 1 : -1) }
+    }
 
-        Rectangle { width: parent.width; height: 30 * root.s; radius: root.buttonRadius; color: root.fillIdle; border.color: root.sep; border.width: 1
-            TextInput {
-                id: searchInput
-                anchors.fill: parent
-                anchors.leftMargin: 9 * root.s
-                anchors.rightMargin: 26 * root.s
-                verticalAlignment: TextInput.AlignVCenter
-                color: root.ink
-                selectionColor: root.seal
-                selectedTextColor: Theme.cardBot
-                font.family: Theme.mono
-                font.pixelSize: 10 * root.s
-                text: root.query
-                onTextChanged: root.query = text
-                Accessible.name: "Search stashed windows"
-                Text {
+    Text {
+        visible: panel.imageArray.length > 0 && panel.matchCount() === 0
+        anchors.centerIn: parent
+        horizontalAlignment: Text.AlignHCenter
+        text: "No matches: " + panel.filterText + "\n\nBackspace to edit, or Esc to clear"
+        color: Theme.bright
+        style: Text.Outline; styleColor: Qt.rgba(0, 0, 0, 0.6)
+        font.family: Theme.mono; font.pixelSize: 16; font.letterSpacing: 1
+    }
+    Text {
+        visible: panel.imageArray.length === 0
+        anchors.centerIn: parent
+        horizontalAlignment: Text.AlignHCenter
+        text: "Stash is empty\n\nSuper+C stashes the focused window\nEsc or click to close"
+        color: Theme.bright
+        style: Text.Outline; styleColor: Qt.rgba(0, 0, 0, 0.6)
+        font.family: Theme.mono; font.pixelSize: 18
+    }
+
+    // ── Carousel ──
+    Item {
+        id: carousel
+        visible: panel.imageArray.length > 0
+        anchors.centerIn: parent
+        anchors.verticalCenterOffset: -40
+        width: panel.expandedW + 13 * (panel.sliceW + panel.sliceGap)
+        height: panel.expandedH
+
+        readonly property real itemStep: panel.sliceW + panel.sliceGap
+        readonly property real previewX: (width - panel.expandedW) / 2
+
+        Repeater {
+            model: panel.imageArray.length
+
+            delegate: Item {
+                id: slice
+                required property int index
+
+                readonly property var  imgData:  panel.imageArray[index]
+                readonly property bool matched:  panel.itemMatches(index)
+                readonly property int  relIdx:   panel.filteredPos(index) - panel.selectedFiltPos()
+                readonly property bool selected: matched && index === panel.selectedIndex
+                readonly property bool nearby:   matched && Math.abs(relIdx) <= 14
+                readonly property string thumbPath: panel.previewUrl(imgData)
+
+                visible: nearby
+                x: selected ? carousel.previewX
+                             : (relIdx < 0 ? carousel.previewX + relIdx * carousel.itemStep
+                                           : carousel.previewX + panel.expandedW + panel.sliceGap + (relIdx - 1) * carousel.itemStep)
+                y: selected ? 0 : (panel.expandedH - panel.sliceH) / 2
+                width:  selected ? panel.expandedW : panel.sliceW
+                height: selected ? panel.expandedH : panel.sliceH
+                z: selected ? 100 : 50 - Math.min(Math.abs(relIdx), 40)
+
+                Behavior on x     { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
+                Behavior on y     { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
+                Behavior on width { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
+
+                readonly property real skAbs:    Math.abs(panel.skew)
+                readonly property real topLeft:  panel.skew >= 0 ? skAbs : 0
+                readonly property real topRight: panel.skew >= 0 ? width : width - skAbs
+                readonly property real botRight: panel.skew >= 0 ? width - skAbs : width
+                readonly property real botLeft:  panel.skew >= 0 ? 0 : skAbs
+
+                Loader {
                     anchors.fill: parent
-                    verticalAlignment: Text.AlignVCenter
-                    text: "⌕  SEARCH WINDOWS"
-                    color: root.sumiHi
-                    font.family: Theme.mono
-                    font.pixelSize: 10 * root.s
-                    visible: !searchInput.text && !searchInput.activeFocus
+                    active: slice.nearby
+                    sourceComponent: sliceVisualComponent
                 }
-            }
-            Text {
-                anchors.right: parent.right
-                anchors.rightMargin: 9 * root.s
-                anchors.verticalCenter: parent.verticalCenter
-                text: root.query ? "×" : "⌕"
-                color: root.sumiHi
-                font.family: Theme.mono
-                font.pixelSize: 13 * root.s
-                MouseArea {
-                    anchors.fill: parent
-                    anchors.margins: -5 * root.s
-                    enabled: !!root.query
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: { root.query = ""; searchInput.text = "" }
-                }
-            }
-        }
 
-        Item {
-            width: parent.width
-            height: 16 * root.s
-            Label { anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter; text: "STASHED WINDOWS" }
-            Text {
-                anchors.verticalCenter: parent.verticalCenter
-                anchors.right: parent.right
-                text: root.query ? root.filteredEntries.length + " MATCHES" : "NEWEST FIRST"
-                color: root.seal
-                font.family: Theme.mono
-                font.pixelSize: 9 * root.s
-                font.letterSpacing: 0.5
-            }
-        }
+                Component {
+                    id: sliceVisualComponent
 
-        Flickable {
-            id: listFlick
-            width: parent.width
-            height: Math.min(windowList.implicitHeight, 250 * root.s)
-            contentHeight: windowList.implicitHeight
-            clip: true
-            boundsBehavior: Flickable.StopAtBounds
-            flickableDirection: Flickable.VerticalFlick
-            visible: root.filteredEntries.length > 0
+                    Item {
+                        anchors.fill: parent
 
-            Column {
-                id: windowList
-                width: listFlick.width
-                spacing: 4 * root.s
-
-                Repeater {
-                    model: root.filteredEntries
-                    delegate: Column {
-                        id: tile
-                        required property var modelData
-                        required property int index
-                        readonly property bool expanded: root.selectedAddress === String(modelData.address)
-                        width: windowList.width
-                        spacing: 4 * root.s
-
-                        Rectangle {
-                            width: parent.width
-                            height: 36 * root.s
-                            radius: root.buttonRadius
-                            readonly property bool hot: tileMouse.containsMouse || tile.expanded
-                            color: tile.expanded ? root.fillActive : hot ? root.fillHover : root.fillIdle
-                            border.color: tile.expanded || hot ? root.seal : root.sep
-                            border.width: 1
-                            Behavior on color { ColorAnimation { duration: 120 } }
-
-                            Rectangle {
-                                anchors.left: parent.left
-                                anchors.leftMargin: 7 * root.s
-                                anchors.verticalCenter: parent.verticalCenter
-                                width: 23 * root.s
-                                height: 23 * root.s
-                                radius: 5 * root.s
-                                color: Qt.rgba(root.seal.r, root.seal.g, root.seal.b, 0.12)
-                                border.color: root.sep
-                                border.width: 1
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: String(tile.modelData.class || "?").slice(0, 1).toUpperCase()
-                                    color: root.seal
-                                    font.family: Theme.mono
-                                    font.pixelSize: 11 * root.s
-                                    font.weight: Font.Medium
+                        Item {
+                            id: maskShape; anchors.fill: parent
+                            visible: false; layer.enabled: true
+                            Shape {
+                                anchors.fill: parent; antialiasing: true
+                                preferredRendererType: Shape.CurveRenderer
+                                ShapePath {
+                                    fillColor: "white"; strokeColor: "transparent"
+                                    startX: slice.topLeft; startY: 0
+                                    PathLine { x: slice.topRight; y: 0 }
+                                    PathLine { x: slice.botRight; y: slice.height }
+                                    PathLine { x: slice.botLeft;  y: slice.height }
+                                    PathLine { x: slice.topLeft;  y: 0 }
                                 }
-                            }
-                            Column {
-                                anchors.left: parent.left
-                                anchors.leftMargin: 38 * root.s
-                                anchors.right: chevron.left
-                                anchors.rightMargin: 8 * root.s
-                                anchors.verticalCenter: parent.verticalCenter
-                                spacing: 2 * root.s
-                                Text {
-                                    width: parent.width
-                                    text: tile.modelData.title || tile.modelData.class || "Window"
-                                    color: tile.expanded || tileMouse.containsMouse ? root.seal : root.ink
-                                    elide: Text.ElideRight
-                                    font.family: Theme.mono
-                                    font.pixelSize: 10 * root.s
-                                }
-                                Text {
-                                    width: parent.width
-                                    text: (tile.modelData.class || "APP") + "  ·  WS " + (tile.modelData.from_workspace || "?")
-                                    color: root.sumiHi
-                                    elide: Text.ElideRight
-                                    font.family: Theme.mono
-                                    font.pixelSize: 9 * root.s
-                                }
-                            }
-                            Text {
-                                id: chevron
-                                anchors.right: parent.right
-                                anchors.rightMargin: 9 * root.s
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: tile.expanded ? "−" : "+"
-                                color: tile.expanded ? root.seal : root.sumiHi
-                                font.family: Theme.mono
-                                font.pixelSize: 13 * root.s
-                            }
-                            MouseArea {
-                                id: tileMouse
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: root.selectedAddress = tile.expanded ? "" : String(tile.modelData.address)
-                                Accessible.name: "" + (tile.modelData.title || tile.modelData.class || "Window") + ", workspace " + tile.modelData.from_workspace
-                                Accessible.role: Accessible.Button
                             }
                         }
 
-                        Rectangle {
-                            width: parent.width
-                            height: tile.expanded ? detailColumn.implicitHeight + 14 * root.s : 0
-                            visible: height > 0
-                            clip: true
-                            radius: root.buttonRadius
-                            color: root.fillIdle
-                            border.color: root.sep
-                            border.width: 1
-                            Behavior on height { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
-
-                            Column {
-                                id: detailColumn
-                                x: 8 * root.s
-                                y: 7 * root.s
-                                width: parent.width - 16 * root.s
-                                spacing: 5 * root.s
-                                Text {
-                                    width: parent.width
-                                    text: tile.modelData.title || "Untitled window"
-                                    color: root.sumiHi
-                                    wrapMode: Text.WrapAnywhere
-                                    maximumLineCount: 2
-                                    elide: Text.ElideRight
-                                    font.family: Theme.mono
-                                    font.pixelSize: 9 * root.s
-                                }
-                                Row {
-                                    spacing: 6 * root.s
-                                    ActionButton {
-                                        label: "RESTORE"
-                                        primary: true
-                                        onActivated: if (root.service) root.service.restore(String(tile.modelData.address))
-                                    }
-                                    ActionButton {
-                                        label: "CLOSE"
-                                        danger: true
-                                        onActivated: if (root.service) root.service.closeWindow(String(tile.modelData.address))
-                                    }
-                                }
+                        Item {
+                            anchors.fill: parent; layer.enabled: true; layer.smooth: true
+                            layer.effect: MultiEffect {
+                                maskEnabled: true; maskSource: maskShape
+                                maskThresholdMin: 0.3; maskSpreadAtMin: 0.3
                             }
+                            Rectangle {
+                                anchors.fill: parent
+                                color: Theme.tileBg
+                            }
+                            Text {
+                                anchors.centerIn: parent
+                                visible: thumbImage.status !== Image.Ready
+                                text: slice.selected ? String(slice.imgData ? slice.imgData.class || "" : "") : ""
+                                color: Theme.dim
+                                font.family: Theme.mono; font.pixelSize: 18
+                            }
+                            Image {
+                                id: thumbImage
+                                anchors.fill: parent
+                                source: slice.thumbPath
+                                retainWhileLoading: true
+                                fillMode: Image.PreserveAspectCrop; asynchronous: true; cache: false; smooth: true
+                                sourceSize.width:  slice.selected ? panel.expandedW : panel.sliceW
+                                sourceSize.height: slice.selected ? panel.expandedH : panel.sliceH
+                            }
+                            Rectangle {
+                                anchors.fill: parent
+                                color: Qt.rgba(panel.dimColor.r, panel.dimColor.g, panel.dimColor.b, slice.selected ? 0 : 0.42)
+                                Behavior on color { ColorAnimation { duration: 200 } }
+                            }
+                        }
+
+                        Shape {
+                            anchors.fill: parent; antialiasing: true
+                            preferredRendererType: Shape.CurveRenderer
+                            ShapePath {
+                                fillColor: "transparent"
+                                strokeColor: slice.selected ? panel.selBorder : panel.unselBorder
+                                strokeWidth: slice.selected ? 3 : 1
+                                Behavior on strokeColor { ColorAnimation { duration: 150 } }
+                                startX: slice.topLeft; startY: 0
+                                PathLine { x: slice.topRight; y: 0 }
+                                PathLine { x: slice.botRight; y: slice.height }
+                                PathLine { x: slice.botLeft;  y: slice.height }
+                                PathLine { x: slice.topLeft;  y: 0 }
+                            }
+                        }
+
+                        MouseArea {
+                            anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                            onClicked: slice.selected ? panel.applySelected() : (panel.selectedIndex = slice.index)
                         }
                     }
                 }
             }
         }
+    }
 
-        Item {
-            width: parent.width
-            height: 56 * root.s
-            visible: root.filteredEntries.length === 0
-            Column {
-                anchors.centerIn: parent
-                spacing: 4 * root.s
-                Text {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    text: root.count === 0 ? "STASH IS EMPTY" : "NO WINDOWS MATCH"
-                    color: root.ink
-                    font.family: Theme.mono
-                    font.pixelSize: 10 * root.s
-                    font.letterSpacing: 1
-                }
-                Text {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    text: root.count === 0 ? "Super+C stashes the focused window" : "Try a different title or app name"
-                    color: root.sumiHi
-                    font.family: Theme.mono
-                    font.pixelSize: 9 * root.s
-                }
-            }
-        }
+    // ── Label + hint (contrast-stable over any wallpaper) ──
+    Column {
+        visible: panel.imageArray.length > 0
+        z: 500
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.top: carousel.bottom; anchors.topMargin: 18
+        width: Math.round(Math.min(panel.expandedW + 96, Math.max(320, parent.width - 48)))
+        spacing: 5
 
         Text {
+            anchors.horizontalCenter: parent.horizontalCenter
             width: parent.width
-            visible: !!(root.service && root.service.error)
-            text: root.service ? root.service.error : ""
-            color: Theme.verm
-            wrapMode: Text.WordWrap
-            font.family: Theme.mono
-            font.pixelSize: 9 * root.s
+            text: panel.currentLabel()
+            color: panel.footerText
+            renderType: Text.NativeRendering
+            font.family: Theme.mono; font.pixelSize: 30; font.weight: Font.DemiBold
+            horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight
+        }
+        Text {
+            anchors.horizontalCenter: parent.horizontalCenter
+            width: parent.width
+            text: panel.currentMeta()
+            color: panel.footerDim
+            renderType: Text.NativeRendering
+            font.family: Theme.mono; font.pixelSize: 13
+            horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight
+        }
+        Text {
+            visible: panel.filterText.length > 0
+            anchors.horizontalCenter: parent.horizontalCenter
+            width: parent.width
+            text: panel.filterText
+            color: panel.footerText; opacity: 0.95
+            renderType: Text.NativeRendering
+            font.family: Theme.mono; font.pixelSize: 15
+            horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight
+        }
+        Text {
+            anchors.horizontalCenter: parent.horizontalCenter
+            width: parent.width
+            text: "← → navigate   Enter restore   Del close window   Esc cancel   type to filter"
+            color: panel.footerDim
+            renderType: Text.NativeRendering
+            font.family: Theme.mono; font.pixelSize: 11
+            horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight
         }
     }
 }

@@ -2,6 +2,9 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Shapes
+import QtQuick.Window
+import Quickshell
+import Quickshell.Wayland
 import Ryoku.PluginKit.Singletons
 
 Item {
@@ -12,11 +15,27 @@ Item {
     property string density: "glyph"
     property real s: 1
     property real widthBudget: 220
+    readonly property var overlayScreen: {
+        if (root.screen) return root.screen
+        const hostWindow = root.Window.window
+        const screenName = hostWindow && hostWindow.screen ? hostWindow.screen.name : ""
+        return Quickshell.screens.find(output => output.name === screenName)
+            || Quickshell.screens[0] || null
+    }
+
+    function screenAt(x, y) {
+        return Quickshell.screens.find(output =>
+            x >= output.x && x < output.x + output.width
+            && y >= output.y && y < output.y + output.height)
+            || root.overlayScreen
+    }
     readonly property var service: pluginApi ? pluginApi.mainInstance : null
     readonly property bool showCount: !pluginApi || !pluginApi.pluginSettings
         || pluginApi.pluginSettings.showCount !== false
     property bool hovered: false
-    readonly property bool engaged: root.active || root.hovered
+    property bool modalOpen: false
+    property var modalScreen: null
+    readonly property bool engaged: root.active || root.hovered || root.modalOpen
 
     implicitWidth: row.implicitWidth + 8 * root.s
     implicitHeight: 26 * root.s
@@ -92,7 +111,15 @@ Item {
             MouseArea {
                 anchors.fill: parent
                 cursorShape: Qt.PointingHandCursor
-                onClicked: if (root.pluginApi) root.pluginApi.togglePanel()
+                onClicked: mouse => {
+                    if (root.modalOpen) {
+                        root.modalOpen = false
+                    } else {
+                        const globalPoint = mapToGlobal(mouse.x, mouse.y)
+                        root.modalScreen = root.screenAt(globalPoint.x, globalPoint.y)
+                        root.modalOpen = true
+                    }
+                }
             }
         }
 
@@ -129,5 +156,48 @@ Item {
 
     HoverHandler {
         onHoveredChanged: root.hovered = hovered
+    }
+
+    PanelWindow {
+        id: modalWindow
+        screen: root.modalScreen || root.overlayScreen
+        visible: root.modalOpen
+        color: "transparent"
+        anchors { top: true; bottom: true; left: true; right: true }
+        exclusionMode: ExclusionMode.Ignore
+        exclusiveZone: 0
+        WlrLayershell.layer: WlrLayer.Overlay
+        WlrLayershell.namespace: "window-stash-modal"
+        // Constant, not bound to modalOpen: a binding flips in the same tick the
+        // layer maps, and the compositor can read the old None, so the carousel
+        // got no keys until the pointer moved. Hidden means unmapped, so no grab.
+        WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
+
+        // No scrim: the carousel floats over the live desktop, like the wallpaper picker.
+        FocusScope {
+            anchors.fill: parent
+            focus: root.modalOpen
+            Keys.onEscapePressed: root.modalOpen = false
+
+            MouseArea {
+                anchors.fill: parent
+                enabled: !modalContent.item
+                onClicked: root.modalOpen = false
+            }
+
+            Loader {
+                id: modalContent
+                anchors.fill: parent
+                focus: true
+                active: root.modalOpen
+                source: Qt.resolvedUrl("Panel.qml?v=0.1.8")
+                onLoaded: if (item) { item.pluginApi = root.pluginApi; item.s = root.s; item.forceActiveFocus() }
+            }
+
+            Connections {
+                target: modalContent.item
+                function onCloseRequested() { root.modalOpen = false }
+            }
+        }
     }
 }

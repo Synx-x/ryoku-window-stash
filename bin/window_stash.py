@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import hashlib
 import html
 import json
 import os
@@ -14,6 +15,7 @@ from pathlib import Path
 
 STATE_PATH = Path.home() / ".cache" / "hypr" / "window_stash_stack.json"
 LOCK_PATH = STATE_PATH.with_suffix(".lock")
+PREVIEW_DIR = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "ryoku" / "plugins" / "window-stash" / "previews"
 SPECIAL_WORKSPACE = "special:stash"
 DISPATCH_WAIT_SECONDS = 1.5
 DISPATCH_POLL_SECONDS = 0.05
@@ -187,6 +189,60 @@ def save_stack(stack: list[dict]) -> None:
             pass
 
 
+def preview_path(address: str) -> Path:
+    """Return the cache path for one window's captured preview."""
+    key = hashlib.sha256(address.encode("utf-8")).hexdigest()
+    return PREVIEW_DIR / f"{key}.png"
+
+
+def capture_preview(window: dict) -> str:
+    """Capture the focused window before it is moved to the hidden stash workspace."""
+    address = window.get("address")
+    geometry = window.get("at")
+    size = window.get("size")
+    if not isinstance(address, str) or not isinstance(geometry, list) or not isinstance(size, list):
+        return ""
+    if len(geometry) < 2 or len(size) < 2:
+        return ""
+    try:
+        x, y = int(geometry[0]), int(geometry[1])
+        width, height = int(size[0]), int(size[1])
+    except (TypeError, ValueError):
+        return ""
+    if width < 1 or height < 1:
+        return ""
+
+    destination = preview_path(address)
+    try:
+        PREVIEW_DIR.mkdir(parents=True, exist_ok=True)
+        result = subprocess.run(
+            ["grim", "-g", f"{x},{y} {width}x{height}", str(destination)],
+            check=False,
+            timeout=8,
+            capture_output=True,
+            text=True,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        discard_preview({"address": address})
+        return ""
+    if result.returncode != 0 or not destination.is_file() or destination.stat().st_size == 0:
+        try:
+            destination.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return ""
+    return destination.as_uri()
+
+
+def discard_preview(item: dict) -> None:
+    address = item.get("address")
+    if isinstance(address, str) and address:
+        try:
+            preview_path(address).unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 def clients_by_address() -> dict[str, dict]:
     try:
         clients = run_json("hyprctl", "-j", "clients")
@@ -268,10 +324,13 @@ def prune_stack(stack: list[dict], clients: dict[str, dict]) -> list[dict]:
         address = item.get("address")
         client = clients.get(address)
         if not client:
+            discard_preview(item)
             continue
         workspace = client.get("workspace") or {}
         if workspace.get("name") == SPECIAL_WORKSPACE:
             pruned.append(item)
+        else:
+            discard_preview(item)
     return pruned
 
 
@@ -300,6 +359,8 @@ def _current_stash_entries() -> list[dict]:
                 "pid": pid,
                 "rss_kib": rss_kib,
                 "from_workspace": item.get("from_workspace", ""),
+                "preview": preview_path(item["address"]).as_uri()
+                    if item.get("address") and preview_path(item["address"]).is_file() else "",
             }
         )
     return entries
@@ -372,6 +433,9 @@ def return_focus_to_main_workspace(workspace_name: str | None, exclude_address: 
 
 
 def remove_address(stack: list[dict], address: str) -> list[dict]:
+    for item in stack:
+        if item.get("address") == address:
+            discard_preview(item)
     return [item for item in stack if item.get("address") != address]
 
 
@@ -459,6 +523,7 @@ def stash_window() -> int:
             return 1
 
         stack = remove_address(load_stack(), address)
+        preview_uri = capture_preview(window)
 
         # Exit fullscreen/maximize before stashing so the tiled layout restores.
         fs = window.get("fullscreen", 0)
@@ -477,6 +542,7 @@ def stash_window() -> int:
                         "class": window.get("class", ""),
                         "title": window.get("title", ""),
                         "from_workspace": workspace_name,
+                        "preview": preview_uri,
                     },
                 )
                 save_stack(stack)
@@ -495,6 +561,7 @@ def stash_window() -> int:
                 except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError):
                     pass
             notify("Window stash", "Failed to move the focused window into the stash.")
+            discard_preview({"address": address})
             return 1
 
         if not wait_for_workspace(address, SPECIAL_WORKSPACE):
@@ -503,6 +570,7 @@ def stash_window() -> int:
             except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError):
                 pass
             notify("Window stash", "Hyprland did not confirm the window move.")
+            discard_preview({"address": address})
             return 1
 
         return_focus_to_main_workspace(workspace_name, exclude_address=address)
@@ -514,6 +582,7 @@ def stash_window() -> int:
                 "class": window.get("class", ""),
                 "title": window.get("title", ""),
                 "from_workspace": workspace_name,
+                "preview": preview_uri,
             },
         )
         save_stack(stack)

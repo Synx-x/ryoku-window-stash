@@ -1,7 +1,7 @@
 {
   "id": "window-stash",
   "name": "Window Stash",
-  "version": "0.1.0",
+  "version": "0.1.8",
   "author": "Synx-x <Synx-x@users.noreply.github.com>",
   "description": "A searchable, unlimited window stash with fast restore controls for the QS Bar.",
   "license": "MIT",
@@ -11,15 +11,12 @@
   ],
   "entryPoints": {
     "main": "service/Main.qml",
-    "content": "content/Widget.qml",
-    "panel": "content/Panel.qml"
-  },
-  "panel": {
-    "width": 320
+    "content": "content/Widget.qml"
   },
   "files": [
     "bin/window_stash.py",
     "bin/stash.py",
+    "content/Panel.qml",
     "assets/preview-widget.png"
   ],
   "capabilities": {
@@ -35,6 +32,7 @@
   "dependencies": {
     "commands": [
       "python3",
+      "grim",
       "hyprctl",
       "notify-send",
       "pkill"

@@ -18,8 +18,13 @@ in sync with that file through your central-home setup. The plugin appears in
 ## Use
 
 - Press **Super+C** to stash the focused window.
-- Click the window-to-inbox icon to search the stash. Search by title, app class,
-  or source workspace. Expand a row to restore or close that window.
+- Click the window-to-inbox icon to open the stash carousel. It uses the same
+  skewed-slice layout as the Ryoku wallpaper carousel and floats over the desktop.
+- Press Left or Right, Tab, or scroll to move between window previews.
+- Press Enter or click the centre card to restore that window. Press Delete to
+  close it.
+- Type to filter by title, app class, or source workspace. Press Escape to clear
+  the filter, then press it again or click outside the carousel to close.
 - Click the restore arrow or **Restore latest** to bring back the newest window.
 - Stashing and restoring keep focus on the main workspace. Restored windows
   return to their source workspace without taking focus.
@@ -38,7 +43,11 @@ both controls in one capsule.
 The plugin runs `python3` and its `bin/stash.py` adapter. The adapter calls the
 user-managed `~/user_scripts/hypr/window_stash.py` engine, which reads Hyprland
 window state, process information, and its stash state under `~/.cache/hypr/`.
-It uses `hyprctl`, `notify-send`, and `pkill` for window actions and status
+When a window is stashed, `grim` captures its visible window area before it is
+moved. The PNG preview is stored under
+`$XDG_CACHE_HOME/ryoku/plugins/window-stash/previews/` (or `~/.cache` when
+`XDG_CACHE_HOME` is unset) and removed when that window leaves the stash. The
+engine uses `hyprctl`, `notify-send`, and `pkill` for window actions and status
 refresh. It makes no network requests and requests no elevated access.
 
 ## Validate or install from a checkout
