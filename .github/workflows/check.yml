@@ -1,0 +1,27 @@
+name: check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Python scripts compile
+        run: python3 -m py_compile bin/window_stash.py bin/stash.py
+      - name: Manifest is valid JSON with a version
+        run: python3 -c "import json; m=json.load(open('manifest.json')); assert m['id']=='window-stash' and m['version']"
+      - name: Every manifest file exists
+        run: python3 -c "import json,os; m=json.load(open('manifest.json')); miss=[f for f in m['files'] if not os.path.exists(f)]; assert not miss, miss"
+      - name: Scripts have a shebang and the exec bit
+        run: |
+          for f in bin/*.py; do
+            head -c2 "$f" | grep -q '#!' || { echo "no shebang: $f"; exit 1; }
+            test -x "$f" || { echo "not executable: $f"; exit 1; }
+          done
